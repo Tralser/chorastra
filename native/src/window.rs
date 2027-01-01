@@ -21,6 +21,7 @@ use crate::browser::{self, Browser};
 use crate::compaction::CompactionState;
 use crate::composer::{self, Act, Composer, Draft, audited};
 use crate::data::{Answer, Away, Chat, Reader, Shown, State, Turn, Voice};
+use crate::deals::Better;
 use crate::ear;
 use crate::elsewhere;
 use crate::home;
@@ -204,6 +205,8 @@ enum Asked {
     Retry(Question),
     /// To do what an agent proposed.
     Approval(String, Vec<usize>),
+    /// To correct what failed of a deal.
+    Again(String, Better),
     /// To run the steps of a plan.
     Run(acts::Run),
     Opinion(Opinion),
@@ -1190,6 +1193,7 @@ impl Window {
     fn set_program(&mut self, ctx: &egui::Context, act: settings::Act, shown: &Shown) {
         match act {
             settings::Act::SetUp(change) => self.set_up(change),
+            settings::Act::Links(is_on) => self.act(About::Other, move |home| acts::visit_links(home, is_on)),
             settings::Act::Copy(change) => {
                 self.program.promise(if change["action"] == "now" { "backup_done" } else { "backup_restored" });
                 self.settle_copies(Some(change));
@@ -1515,6 +1519,7 @@ impl Window {
                         }
                         Asked::Opinion(opinion) => self.consult(place, opinion, true),
                         Asked::Approval(task, without) => self.act(About::Other, move |home| acts::approve(home, &task, &without)),
+                        Asked::Again(task, by) => self.act(About::Other, move |home| acts::try_again(home, &task, &by)),
                     }
                 }
             }

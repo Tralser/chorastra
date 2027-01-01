@@ -288,6 +288,8 @@ pub struct Turn {
     pub deal: Option<Deal>,
     /// The text for what became of its changes.
     pub fate: Option<&'static str>,
+    /// The turn whose copy it went on with.
+    pub goes_on: Option<String>,
     /// The turns of one duel are one column of the score.
     pub duel: Option<String>,
     pub plan: Option<Plan>,
@@ -403,6 +405,8 @@ pub struct Shown {
     pub crew: Crew,
     /// The programs that a message of the open project can use.
     pub connections: Vec<Connection>,
+    /// Whether the links of each answer are visited.
+    pub visits_links: bool,
     pub trouble: Option<String>,
 }
 
@@ -733,6 +737,7 @@ fn look(around: &Around, open: &mut Option<(String, String)>, steps: &mut Steps)
         permissions::read(&around.home).is_some_and(|rules| permissions::of(&rules, project)["modo"] == "edicion")
     });
     let remembered = session.as_ref().zip(open.as_ref()).and_then(|(session, (project, _))| remembered(session, project));
+    let visits_links = session.as_ref().is_some_and(|session| session.settings.get(crate::seal::LINKS) == Some(&Value::Bool(true)));
     let templates = session.zip(open.as_ref()).and_then(|(session, (project, _))| api::templates::list(&session, project).ok());
     let templates = templates.map(|list| templates_of(&list)).unwrap_or_default();
     let remembered = remembered.unwrap_or_default();
@@ -754,6 +759,7 @@ fn look(around: &Around, open: &mut Option<(String, String)>, steps: &mut Steps)
         remembered,
         crew,
         connections,
+        visits_links,
         trouble,
         ..Shown::default()
     }
@@ -1021,6 +1027,7 @@ fn turns_at(list: &[Value], now: f64) -> Vec<Turn> {
         is_proposal: turn["kind"] == "agent" && turn["status"] == "completed" && turn["orq"]["modo"] != "edicion",
         deal: deal_of(&turn["orq"]["deal"]),
         fate: fate_of(&turn["orq"]),
+        goes_on: turn["orq"]["continued_from"].as_str().map(str::to_owned),
         duel: turn["orq"]["duel"].as_str().map(str::to_owned),
         plan: (turn["kind"] == "plan").then(|| plan_of(&turn["orq"])),
         step: None,

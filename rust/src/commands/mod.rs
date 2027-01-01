@@ -86,6 +86,7 @@ pub fn command(cmd: &str, args: &[&str], plain: bool) -> Answer<ExitCode> {
         "plan" => plan::plan(&plan::PlanArgs::parse(args).or_unexpected()?, &home(), plain),
         "orchestrator" => plan::orchestrator(args, &home(), &theme()).map(|text| print(&text)),
         "approve-plan" => agent::approve_plan(args, &home(), plain),
+        "try-again" => agent::try_again(args, &home(), plain),
         "project" => projects::project(args, &home(), plain),
         "chat" => projects::chat(args, &home(), plain).map(|text| print(&text)),
         "template" => templates::template(args, &home(), plain).map(|text| print(&text)),

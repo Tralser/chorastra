@@ -193,6 +193,11 @@ impl Deal {
         json!({"uses": self.uses, "checks": self.checks.iter().map(check).collect::<Vec<_>>()})
     }
 
+    /// Whether another one looks at the same things.
+    pub fn is_same(&self, other: &Self) -> bool {
+        self.checks.iter().map(|check| &check.code).eq(other.checks.iter().map(|check| &check.code))
+    }
+
     /// Only the checks that the user agrees with. Their numbers start at one.
     pub fn without(mut self, numbers: &[usize]) -> Self {
         let mut number = 0;

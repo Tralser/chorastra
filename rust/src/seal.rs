@@ -1,13 +1,16 @@
 //! What can be known of an answer without asking anybody: whether its sums are right, its totals add up, the files and lines it names
-//! are there, and its quotes are literal. It says nothing of the rest, and it keeps quiet when it is not sure.
+//! are there, its quotes are literal and, if the user wants, its links lead somewhere. It says nothing of the rest, and it keeps quiet when it is not sure.
+
+mod links;
 
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use regex::{Captures, Regex};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use crate::atlas;
+use crate::config;
 use crate::db::Db;
 use crate::json::object;
 use crate::send::files::Rules;
@@ -21,7 +24,7 @@ const WORDS: usize = 5;
 /// Something that was looked at.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Finding {
-    /// `sum`, `total`, `file`, `line` or `quote`.
+    /// `sum`, `total`, `file`, `line`, `quote`, `link` or `site`.
     pub kind: &'static str,
     /// As the answer says it.
     pub what: String,
@@ -82,10 +85,14 @@ pub fn look(said: &str, given: &str, folder: Option<&dyn Folder>) -> Vec<Finding
             once.push(one);
         }
     }
-    // What is wrong matters more than what is right.
-    once.sort_by_key(|one| one.instead.is_none());
-    once.truncate(MOST);
-    once
+    in_order(once)
+}
+
+/// What is wrong matters more than what is right.
+fn in_order(mut found: Vec<Finding>) -> Vec<Finding> {
+    found.sort_by_key(|one| one.instead.is_none());
+    found.truncate(MOST);
+    found
 }
 
 /// As it is kept. Nothing when there was nothing to look at.
@@ -477,29 +484,50 @@ pub fn wrong(one: &Value) -> Option<(&'static str, [(&'static str, &str); 2])> {
         "total" => "seal_total",
         "file" => "seal_file",
         "line" => "seal_line",
+        "link" => "seal_link",
+        "site" => "seal_site",
         _ => "seal_quote",
     };
     Some((key, [("what", one["what"].as_str()?), ("instead", instead)]))
 }
+
+/// The setting that lets the links be visited.
+pub const LINKS: &str = "check_links";
 
 /// The answers that are looked at: the ones that speak to the user.
 const KINDS: [&str; 4] = ["ask", "council", "synthesize", "critique"];
 /// A longer one is a file.
 const LONGEST: usize = 200_000;
 
+/// What is known of a task whose answer is looked at.
+fn about(db: &Db, task: &str, answer: &str) -> Option<Map<String, Value>> {
+    let row = db.query("SELECT kind, meta FROM tasks WHERE id=?", &[task.into()]).ok()?.pop()?;
+    (KINDS.contains(&row[0].text()) && answer.len() <= LONGEST).then(|| object(&row[1]))?
+}
+
 /// Look at the answer of an attempt before it is told. `given` is all that its model received. Whatever fails here is left out.
 pub fn of_attempt(db: &Db, home: &Path, task: &str, answer: &str, given: &str) -> Option<Value> {
-    let row = db.query("SELECT kind, meta FROM tasks WHERE id=?", &[task.into()]).ok()?.pop()?;
-    if !KINDS.contains(&row[0].text()) || answer.len() > LONGEST {
-        return None;
-    }
-    let about = object(&row[1])?;
+    let about = about(db, task, answer)?;
     let place = about.get("project").and_then(Value::as_str).and_then(|project| {
         let rules = Rules::read(home)?;
         let root = atlas::Atlas::read(home, project)?.folder;
         (root.is_dir() && rules.allows(&root)).then_some(Place { rules, root })
     });
     json(&look(answer, given, place.as_ref().map(|place| place as &dyn Folder)))
+}
+
+/// Visit the links of an answer that was already told, when the user wants it. Gives all that is known of the answer then.
+pub fn with_links(db: &Db, home: &Path, task: &str, attempt: &str, answer: &str) -> Option<Value> {
+    let about = about(db, task, answer)?;
+    // What is of the job does not leave this computer, and a link could say something of it.
+    if config::sound(home)?.get(LINKS) != Some(&Value::Bool(true)) || about.get("data").and_then(Value::as_str) == Some("work") {
+        return None;
+    }
+    let found = json(&in_order(links::look(&without_code(answer))))?;
+    let known = about.get("seal").and_then(|all| all.get(attempt)).and_then(Value::as_array).cloned().unwrap_or_default();
+    let mut all: Vec<Value> = known.into_iter().chain(found.as_array().cloned()?).collect();
+    all.sort_by_key(|one| one["instead"].is_null());
+    Some(Value::Array(all))
 }
 
 #[cfg(test)]

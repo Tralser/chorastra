@@ -121,6 +121,7 @@ Legend: **yes** = directly in the interface · **palette** = in the `Ctrl+K` pal
 | `plan` | palette | Create a plan (cost of the first orchestrator in the chain); viewed with View a task |
 | `plan run --yes` | palette | Execute an approved plan: dry-run preview with steps, then confirm |
 | `approve-plan` | yes | Agent turn button; also in the palette |
+| `try-again` | yes | **Try with a better model**, under the checks that failed (native window) |
 | `agent` | yes | Chat form; in the palette with folder selector (`/api/dirs`) and permission mode |
 | `duel` | yes | Agent mode, **with** menu, **Duel**; also in the palette |
 | `changes`, `apply`, `discard`, `commit-task` | yes | Red/green review; in the palette with confirmation |

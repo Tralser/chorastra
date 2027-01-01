@@ -36,6 +36,8 @@ pub const KEYS: &str = "keys";
 pub enum Act {
     /// Change something of the program, or look again at what there is.
     SetUp(Option<Value>),
+    /// Visit the links of the answers, or not.
+    Links(bool),
     Sky(Sky),
     /// Remember something that is on or off.
     Keep(&'static str, bool),
@@ -195,7 +197,7 @@ impl Settings {
             ui.add_space(5.0);
             ui.label(RichText::new(crate::place::version()).font(look::text(15.0)).color(sky.muted));
         });
-        act = act.or(next).or(notices(ui, view, is_on)).or(afar(ui, view, is_on)).or(dictation(ui, view));
+        act = act.or(next).or(links(ui, view)).or(notices(ui, view, is_on)).or(afar(ui, view, is_on)).or(dictation(ui, view));
         phones(ui, view);
         ui.add_space(20.0);
         act = act.or(skies(ui, view));
@@ -565,6 +567,17 @@ fn draw_code(ui: &mut Ui, link: &str) {
             ui.painter().rect_filled(Rect::from_min_size(corner, vec2(each, each)), Rounding::ZERO, Color32::BLACK);
         }
     }
+}
+
+/// Whether the links of the answers are visited.
+fn links(ui: &mut Ui, view: &View) -> Option<Act> {
+    let mut is_on = view.shown.visits_links;
+    set(ui, view.sky, view.texts.get("settings_answers"), |ui| {
+        let check = look::check(ui, view.sky, &mut is_on, view.texts.get("check_links"));
+        let about = RichText::new(view.texts.get("check_links_about")).font(look::text(14.0)).color(view.sky.muted);
+        ui.add(Label::new(about).wrap());
+        check.changed().then_some(Act::Links(is_on))
+    })
 }
 
 /// How the window tells that something ended.

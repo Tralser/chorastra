@@ -144,6 +144,11 @@ pub fn save_paid(home: &Path, enabled: bool) -> Option<()> {
     save_setting(home, "allow_commercial", Value::Bool(enabled))
 }
 
+/// Persist whether the links of the answers are visited.
+pub fn save_links(home: &Path, enabled: bool) -> Option<()> {
+    save_setting(home, crate::seal::LINKS, Value::Bool(enabled))
+}
+
 /// Add a detected Ollama model to `local_models` (or return its existing name) under `SAVE_LOCK`.
 pub fn save_local(home: &Path, model: &str) -> Option<String> {
     save_local_from(home, model, OLLAMA.url)

@@ -9,13 +9,56 @@ use eframe::egui::{
 };
 
 use crate::agent::deal::Mark;
-use crate::data::{Deal, DealCheck};
+use crate::data::{Deal, DealCheck, Voice};
 use crate::look::{self, Sky};
+use crate::menus::Menus;
 use crate::messages::Texts;
 use crate::score;
 
 /// The user accepts the checks, without the ones with these numbers.
 pub struct Accepted(pub Vec<usize>);
+
+/// Somebody who can do more than whoever did the work.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Better {
+    pub to: String,
+    /// Empty is the usual one.
+    pub model: &'static str,
+    pub effort: &'static str,
+    /// The part of the quota that is left, where it is known.
+    pub left: Option<f64>,
+}
+
+/// The paid agents at their best, without the one that already did it that way. The ones with more quota go first.
+pub fn better((provider, model): (&str, &str), voices: &[Voice]) -> Vec<Better> {
+    let is_free = |voice: &&Voice| voice.is_paid && voice.is_agent && voice.trouble.is_none() && voice.left != Some(0.0);
+    let best = |voice: &Voice| {
+        let (model, effort) = if voice.name == "claude" { ("opus", "") } else { ("", "high") };
+        Better { to: voice.name.clone(), model, effort, left: voice.left }
+    };
+    let was_best = |one: &Better| one.to == provider && ["opus", "-high", "-xhigh"].iter().any(|sign| model.contains(sign));
+    let mut all: Vec<Better> = voices.iter().filter(is_free).map(best).filter(|one| !was_best(one)).collect();
+    all.sort_by(|one, other| other.left.unwrap_or(50.0).total_cmp(&one.left.unwrap_or(50.0)));
+    all
+}
+
+/// The menu to give what failed to one of them.
+pub fn hand_over(ui: &mut Ui, menus: Menus, all: &[Better]) -> Option<Better> {
+    let texts = menus.texts;
+    let mut chosen = None;
+    ui.menu_button(texts.get("deal_better"), |ui| {
+        menus.wear(ui);
+        for one in all {
+            let how = if one.model.is_empty() { texts.get("deal_better_deep") } else { one.model };
+            let left = one.left.map(|left| texts.with("deal_better_left", &[("left", &format!("{left:.0}"))])).unwrap_or_default();
+            if menus.item(ui, &format!("{}, {how}", score::name_of(&one.to)), &left) {
+                chosen = Some(one.clone());
+                ui.close_menu();
+            }
+        }
+    });
+    chosen
+}
 
 /// The checks before the work. `left_out` has the numbers of the ones that the user takes out.
 pub fn propose(
@@ -123,4 +166,23 @@ pub fn under(ui: &mut Ui, sky: &Sky, id: Id, name: &str, code: &str) {
             ScrollArea::both().id_salt(id.with("code")).max_height(300.0).show(ui, |ui| ui.add(Label::new(code).extend().selectable(true)));
         });
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_somebody_better_is_offered() {
+        let voice = |name: &str, left| Voice { name: name.into(), is_paid: name != "mine", is_agent: true, left, ..Voice::default() };
+        let voices = [voice("claude", Some(26.0)), voice("codex", Some(99.0)), voice("agy", Some(0.0)), voice("mine", None)];
+        let names = |provider: &str, model: &str| {
+            better((provider, model), &voices).iter().map(|one| format!("{} {}{}", one.to, one.model, one.effort)).collect::<Vec<_>>()
+        };
+        assert_eq!(names("mine", "qwen"), ["codex high", "claude opus"]);
+        assert_eq!(names("claude", "sonnet"), ["codex high", "claude opus"]);
+        assert_eq!(names("claude", "claude-opus-5-5"), ["codex high"]);
+        let signed_out = Voice { trouble: Some("access_signed_out_help"), ..voice("codex", None) };
+        assert!(better(("mine", ""), &[signed_out]).is_empty());
+    }
 }

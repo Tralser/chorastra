@@ -5,7 +5,7 @@ use std::path::Path;
 use serde_json::{Map, Value, json};
 
 use crate::chats;
-use crate::commands::setup::{inspect, save_language, save_local, save_paid};
+use crate::commands::setup::{inspect, save_language, save_links, save_local, save_paid};
 use crate::config;
 use crate::outcome::OrUnexpected;
 use crate::plan::roles::Roles;
@@ -28,7 +28,7 @@ pub fn read(session: &Session, home: &Path, access: &AccessCache) -> Option<Valu
     Some(data)
 }
 
-/// POST `/api/provider-setup`: apply one explicit setup action (`local`, `orchestrator`, `paid`, `language`).
+/// POST `/api/provider-setup`: apply one explicit setup action (`local`, `orchestrator`, `paid`, `links`, `language`).
 pub fn act(home: &Path, asked: &Map<String, Value>, on_language: impl FnOnce()) -> super::ApiAnswer<Value> {
     let texts = crate::messages::Texts::of(config::language(home));
     match asked.get("action").and_then(Value::as_str) {
@@ -67,6 +67,13 @@ pub fn act(home: &Path, asked: &Map<String, Value>, on_language: impl FnOnce()) 
             };
             config::checked(home)?;
             save_paid(home, *enabled).or_unexpected()?;
+            Ok(json!({"ok": true}))
+        }
+        Some("links") => {
+            let enabled = asked.get("enabled").and_then(Value::as_bool);
+            let enabled = enabled.ok_or_else(|| super::ApiErr::bad(texts, "err_setup_action", &[]))?;
+            config::checked(home)?;
+            save_links(home, enabled).or_unexpected()?;
             Ok(json!({"ok": true}))
         }
         Some("language") => {

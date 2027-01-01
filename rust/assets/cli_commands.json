@@ -42,6 +42,7 @@
         "plan",
         "orchestrator",
         "approve-plan",
+        "try-again",
         "permissions",
         "approvals"
       ]
@@ -3189,6 +3190,83 @@
                     "--si"
                   ],
                   "suppressed": true,
+                  "default": false
+                }
+              ]
+            }
+          },
+          {
+            "name": "try-again",
+            "help_key": "cli_help_try_again",
+            "parser": {
+              "prog": "chorastra try-again",
+              "actions": [
+                {
+                  "kind": "help",
+                  "dest": "help",
+                  "nargs": "0",
+                  "flags": [
+                    "-h",
+                    "--help"
+                  ],
+                  "help_literal": "show this help message and exit"
+                },
+                {
+                  "kind": "store",
+                  "dest": "tarea",
+                  "nargs": "1",
+                  "required": true,
+                  "help_key": "cli_help_common_task",
+                  "metavar": "TASK"
+                },
+                {
+                  "kind": "store",
+                  "dest": "provider",
+                  "nargs": "1",
+                  "flags": [
+                    "-p",
+                    "--provider"
+                  ],
+                  "required": true,
+                  "help_key": "cli_help_try_again_provider",
+                  "metavar": "PROVIDER"
+                },
+                {
+                  "kind": "store",
+                  "dest": "model",
+                  "nargs": "1",
+                  "flags": [
+                    "-m",
+                    "--model"
+                  ],
+                  "help_key": "cli_help_ask_model",
+                  "metavar": "MODEL"
+                },
+                {
+                  "kind": "store",
+                  "dest": "effort",
+                  "nargs": "1",
+                  "flags": [
+                    "--effort"
+                  ],
+                  "choices": [
+                    "none",
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh",
+                    "max"
+                  ],
+                  "help_key": "cli_help_ask_effort"
+                },
+                {
+                  "kind": "flag",
+                  "dest": "confirmo_gasto",
+                  "nargs": "0",
+                  "flags": [
+                    "--confirm-spend"
+                  ],
+                  "help_key": "cli_help_agent_confirm_spend",
                   "default": false
                 }
               ]

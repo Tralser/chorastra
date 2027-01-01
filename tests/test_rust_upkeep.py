@@ -196,8 +196,8 @@ class TestUpkeep(SameSteps):
         self.compare({"steps": steps, "sql": doubt}, {"steps": steps, "config": {"language": "es", "quota_reserve_pct": 5.5}}, {"steps": refused}, {"steps": odd})
 
     def test_settings(self):
-        steps = [["settings"], ["settings", "language"], ["settings", "language", "ES"], ["settings"], ["settings", "auxiliary"], ["settings", "Auxiliary", " mine "], ["settings", "auxiliar"], ["settings"], ["settings", "auxiliary", "None"], ["settings", "idioma", "en"], ["settings", {"COLUMNS": "40", "FORCE_COLOR": "1"}]]
-        refused = [["settings", "language", "fr"], ["settings", "color"], ["settings", "auxiliary", "claude"], ["settings", "auxiliary", "no-such"], ["settings", "a", "b", "c"], ["settings", "--help"]]
+        steps = [["settings"], ["settings", "language"], ["settings", "language", "ES"], ["settings"], ["settings", "auxiliary"], ["settings", "Auxiliary", " mine "], ["settings", "auxiliar"], ["settings"], ["settings", "auxiliary", "None"], ["settings", "idioma", "en"], ["settings", "links"], ["settings", "links", "ON"], ["settings", "enlaces"], ["settings", "links", "off"], ["settings", {"COLUMNS": "40", "FORCE_COLOR": "1"}]]
+        refused = [["settings", "language", "fr"], ["settings", "color"], ["settings", "auxiliary", "claude"], ["settings", "auxiliary", "no-such"], ["settings", "links", "maybe"], ["settings", "a", "b", "c"], ["settings", "--help"]]
         full = {"allow_commercial": True, "auto_commercial": True, "ficha_resumidor": "other-one", "big": 1e16, "small": [1.0, {"a": []}], "language": "en"}
         self.compare({"steps": steps}, {"steps": steps, "config": full}, {"steps": [*steps[4:7], *steps[-3:]], "config": {"session_summarizer": "mine", "ficha_resumidor": "x", "last": 1, "more": 2}}, {"steps": refused},
                      {"steps": [["settings"]], "config": {"ollama_model": "qwen", "session_summarizer": 5}})

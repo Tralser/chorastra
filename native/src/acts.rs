@@ -9,6 +9,7 @@ use crate::atlas::learn;
 use crate::compaction::CompactionState;
 use crate::connections;
 use crate::data::{Template, templates_of};
+use crate::deals::Better;
 use crate::json::is_set;
 use crate::land;
 use crate::messages::Texts;
@@ -634,6 +635,19 @@ pub fn approve(home: &Path, task: &str, without: &[usize]) -> Answer {
     outcome(home, &told(home, words.and_then(|words| commands::launch(home, &words)))?)
 }
 
+/// Let somebody else correct what failed of a deal, in the same copy.
+pub fn try_again(home: &Path, task: &str, by: &Better) -> Answer {
+    let mut words = vec!["try-again".to_owned(), format!("--provider={}", by.to)];
+    words.extend(
+        [("model", by.model), ("effort", by.effort)]
+            .iter()
+            .filter(|(_, value)| !value.is_empty())
+            .map(|(name, value)| format!("--{name}={value}")),
+    );
+    words.extend(["--".to_owned(), task.to_owned()]);
+    outcome(home, &told(home, commands::launch(home, &words))?)
+}
+
 /// Run the steps of a plan, once the user has seen what they will do.
 pub fn run(home: &Path, run: &Run, is_confirmed: bool) -> Answer {
     let steps: Vec<String> = run.steps.iter().map(i64::to_string).collect();
@@ -696,6 +710,12 @@ pub fn set_up(home: &Path, access: &AccessCache, change: Option<Value>) -> Answe
     let session = told(home, api::open_session(home))?;
     let found = api::setup::read(&session, home, access).ok_or_else(|| session.texts.get("setup_unavailable").to_owned())?;
     Ok(Reply::Told(found))
+}
+
+/// Visit the links of the answers from now on, or stop.
+pub fn visit_links(home: &Path, is_on: bool) -> Answer {
+    told(home, api::setup::act(home, &object(json!({"action": "links", "enabled": is_on})), || {}))?;
+    Ok(Reply::Done)
 }
 
 /// The skills, after saving one or taking it away if it is asked.

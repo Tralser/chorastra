@@ -109,7 +109,7 @@ And around them:
 | **Already answered** | Before you send a question you asked before, Chorastra offers the earlier answer. Reading it again costs nothing. |
 | **Quotas and cost** | Remaining quota and reset times for every plan, the measured overhead of each provider, live cost estimates, and usage and quality panels for the last 7 and 30 days. |
 | **Duels** | Two or three agents do the same task, each in its own copy. Your tests compare the results, Chorastra suggests the smallest change that passes, and you choose. |
-| **It's a deal** | Before an agent starts, another model writes how the result will be checked, in plain words and with code that really runs. You keep the checks that are right. The work is then checked in its copy, and tried once more if something fails. |
+| **It's a deal** | Before an agent starts, another model writes how the result will be checked, in plain words and with code that really runs. You keep the checks that are right. The work is then checked in its copy, and tried once more if something fails. After that, one click hands it to a better model. |
 | **Agents that fit together** | When two agents change the same files, Chorastra joins their work in a copy, runs your tests on both together, and tells you before you apply anything. |
 | **Checked answers** | Sums, table totals, quotes from your files, and the files and lines of a project are checked on your computer as each answer arrives, at zero tokens. You see what does not match and, for a sum, the right result. |
 | **Bring your chats** | Open a conversation that Codex or Claude Code keeps on your computer and go on with any model. The original does not change. |

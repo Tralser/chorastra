@@ -356,6 +356,7 @@ class TestAgent(Launching):
         deal = lambda *checks: {"env": {"STUB_ANSWER": "USES: `total_price(items)` in `main.py`\n\n" + "\n".join(checks)}}
         do = lambda *more, by="claude": ["agent", "@/", "Round total_price in main.py", "-p", "mine", "--project", "web", "--checks-by", by, *more]
         agree = lambda *more: ["approve-plan", "#0", "--confirm-spend", *more]
+        again = lambda task, *more: ["try-again", task, "-p", "mine", *more]
         half = "main.py\n<<<<<<< SEARCH\n    return sum(items)\n=======\n    return round(sum(items), 1)\n>>>>>>> REPLACE\n"
         rest = "main.py\n<<<<<<< SEARCH\n    return round(sum(items), 1)\n=======\n    return round(sum(items), 2)\n>>>>>>> REPLACE\n"
         self.compare(
@@ -365,6 +366,10 @@ class TestAgent(Launching):
             {"steps": [do(), agree()], "answer": [half, "I cannot."], "codes": [0, 1], **deal(rounds, adds)},
             # A check can be wrong, and then nobody has to obey it.
             {"steps": [do(), agree(), ["apply", "#1", "--yes"]], "answer": CHANGE + "\nWRONG CHECK 2: the task says nothing of a double", **deal(rounds, twice)},
+            # Another model can correct it then, with the same checks.
+            {"steps": [do(), agree(), again("#1", "--effort", "high"), ["changes", "#3"], again("#3")], "answer": [half, "I cannot.", rest], "codes": [0, 1, 0, 0, 2],
+             **deal(rounds, adds)},
+            {"steps": [again("T-none"), again("T-old1"), ["try-again", "T-old1"]], "codes": [2, 2, 2]},
             {"steps": [do()], "codes": [1], "env": {"STUB_ANSWER": "NO CHECKS: it is a matter of taste"}},
             {"steps": [do()], "codes": [1], "env": {"STUB_ANSWER": "I did it."}},
             {"steps": [do(), agree("--without-check", "1"), agree("--without-check", "7")], "codes": [0, 2, 2], **deal(rounds)},

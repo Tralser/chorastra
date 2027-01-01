@@ -1,4 +1,4 @@
-//! `chorastra agent` and `chorastra approve-plan`: a client or a local model works on a copy of a folder. The real folder is
+//! `chorastra agent`, `chorastra approve-plan` and `chorastra try-again`: a client or a local model works on a copy of a folder. The real folder is
 //! only changed later, by `chorastra apply`.
 
 use std::path::{Path, PathBuf};
@@ -912,14 +912,20 @@ pub fn approve_plan(args: &[&str], home: &Path, is_plain: bool) -> Answer<ExitCo
     if let Err(error) = closed {
         return Ok(broken(error));
     }
+    let title = session.texts.get("cli_approve_plan_title");
+    how_it_went(&session, &new, (title, &plan.task), "cli_plan_approved_run", deal.is_some(), is_plain)
+}
+
+/// Say how the work of a plan or of a deal ended. It is a failure while it does not do what was agreed.
+fn how_it_went(session: &Session, new: &Work, (title, task): (&str, &str), done: &str, is_deal: bool, is_plain: bool) -> Answer<ExitCode> {
     let (texts, theme) = (session.texts, Theme::for_stdout(is_plain));
-    let mut out = vec![theme.header(texts.get("cli_approve_plan_title"), &plan.task), String::new()];
+    let mut out = vec![theme.header(title, task), String::new()];
     let judged = new.meta.get("deal").filter(|judged| deal::is_judged(judged));
     if let Some(judged) = judged {
         out.extend(deal_rows(judged, texts, &theme));
         out.push(String::new());
     }
-    out.extend(theme.summary(&texts.with("cli_plan_approved_run", &[("task", &new.task)]), Tone::Cyan));
+    out.extend(theme.summary(&texts.with(done, &[("task", &new.task)]), Tone::Cyan));
     let sql = "SELECT error FROM attempts WHERE task_id=? AND status<>'succeeded' ORDER BY rowid DESC LIMIT 1";
     let trouble = session.db.query(sql, &[new.task.as_str().into()]).or_unexpected()?.pop();
     if let Some(row) = trouble.filter(|row| !row[0].text().is_empty()) {
@@ -927,7 +933,82 @@ pub fn approve_plan(args: &[&str], home: &Path, is_plain: bool) -> Answer<ExitCo
     }
     let printed = print(&out.join("\n"));
     let is_kept = judged.is_some_and(|judged| deal::pending(judged).is_none());
-    Ok(if deal.is_some() && !is_kept { ExitCode::from(1) } else { printed })
+    Ok(if is_deal && !is_kept { ExitCode::from(1) } else { printed })
+}
+
+/// Give what a work did not fulfil of its deal to another model, which corrects it in the same copy.
+pub fn try_again(args: &[&str], home: &Path, is_plain: bool) -> Answer<ExitCode> {
+    let known = [
+        ("-p", "provider", true),
+        ("--provider", "provider", true),
+        ("-m", "model", true),
+        ("--model", "model", true),
+        ("--effort", "effort", true),
+        ("--confirm-spend", "confirm", false),
+    ];
+    let given = Given::parse(args, 1..=1, &known).or_unexpected()?;
+    let (session, rules) = (Session::open_checked(home)?, Rules::read_checked(home)?);
+    let (texts, task) = (session.texts, given.places[0]);
+    let provider = given.one("provider").or_unexpected()?;
+    let first = Work::of_checked(&session.db, home, &rules, texts, task, true)?;
+    let judged = first.meta.get("deal").filter(|judged| deal::is_judged(judged));
+    let failed = judged.and_then(|judged| Some((Deal::of(judged)?, deal::pending(judged)?, deal::failed(judged).join("; "))));
+    let Some((deal, pending, failed)) = failed else {
+        return Err(Stop::refuse(texts, "again_err_nothing", &[("task", task)]));
+    };
+    let objective = objective_of(&session, &first, &deal).or_unexpected()?;
+    let title = texts.with("deal_again", &[("who", model_name(provider)), ("failed", &failed)]);
+    let text = |name: &str| first.meta.get(name).and_then(Value::as_str);
+    let globs = |name: &str| -> Vec<&str> {
+        let named = first.meta.get("scope").and_then(|scope| scope.get(name)).and_then(Value::as_array);
+        named.into_iter().flatten().filter_map(Value::as_str).collect()
+    };
+    let (allowed, denied) = (globs("allow"), globs("deny"));
+    let project = first.project().or_unexpected()?;
+    let named = first.meta.get("connections").and_then(Value::as_array).into_iter().flatten();
+    let named: Vec<&str> = named.filter_map(|one| one["name"].as_str()).collect();
+    let connections = connections::named_in(home, project, &named, texts).map_err(Stop::Refuse)?;
+    let order = Order {
+        folder: first.folder.clone(),
+        task: &objective,
+        provider,
+        model: given.one("model").filter(|model| !model.is_empty()),
+        effort: given.one("effort").filter(|effort| EFFORTS.contains(effort)),
+        data: text("data").unwrap_or("personal"),
+        patience: Duration::from_secs_f64(PATIENCE),
+        project,
+        session: text("session"),
+        mode: Some("edicion"),
+        confirms: given.has("confirm"),
+        allowed: &allowed,
+        denied: &denied,
+        copy_of: Some(task),
+        handoff: Some(&pending),
+        connections: &connections,
+        deal: Some(&deal),
+        title: Some(&title),
+        ..Order::default()
+    };
+    match work_checked(&order, &session, home, &Theme::for_stderr(is_plain), !is_plain)? {
+        Ok(new) => how_it_went(&session, &new, (texts.get("cli_try_again_title"), task), "cli_again_done", true, is_plain),
+        Err(error) => Ok(broken(error)),
+    }
+}
+
+/// What was asked when the deal was made. The tries after the first are called by what had failed.
+fn objective_of(session: &Session, work: &Work, deal: &Deal) -> Option<String> {
+    let (mut objective, mut meta) = (work.objective.clone(), work.meta.clone());
+    for _ in 0..100 {
+        let Some(before) = meta.get("continued_from").and_then(Value::as_str) else { break };
+        let row = session.db.query("SELECT objective, meta FROM tasks WHERE id=?", &[before.into()]).ok()?.pop()?;
+        let about = object(&row[1])?;
+        // The copy may have had other work before, with other checks or none.
+        if about.get("deal").and_then(Deal::of).is_none_or(|known| !known.is_same(deal)) {
+            break;
+        }
+        (objective, meta) = (row[0].text().to_owned(), about);
+    }
+    Some(objective)
 }
 
 /// Give the agent what failed, once, to correct it in the same copy. Nothing when there is nothing to correct or it cannot go on.

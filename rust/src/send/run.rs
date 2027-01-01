@@ -166,7 +166,12 @@ fn one(db: &Db, task: &Task, attempt: &Attempt) -> Result<(), Trouble> {
             store::add_of_attempt(db, task.id, "seal", attempt.id, &seal)?;
         }
     }
+    // The links are visited once the answer is there, so that nobody waits for them.
+    let said = outcome.output.clone().filter(|_| outcome.status == "succeeded" && !attempt.client.is_simulated());
     close(outcome)?;
+    if let Some(seal) = said.and_then(|said| seal::with_links(db, task.home, task.id, attempt.id, &said)) {
+        store::add_of_attempt(db, task.id, "seal", attempt.id, &seal)?;
+    }
     if let Some(error) = limited {
         store::observe_limit(db, &attempt.client.provider.name, attempt.id, &error.chars().take(500).collect::<String>())?;
     }

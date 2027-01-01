@@ -40,7 +40,7 @@
 - Run agents in isolated working copies, inspect file and line diffs, and apply selected changes after review.
 - Configure a project test command to run in the agent copy. Review the result before applying and run it again in the project when needed.
 - Start a duel: two or three agents do the same task in separate copies, your tests compare them, and you choose which result to apply. The project keeps count of who wins.
-- Agree first on what counts as right: another model writes the checks before an agent starts, you keep the ones that are right, and the work is tried once more when one fails. An agent can say that a check is wrong, and you decide.
+- Agree first on what counts as right: another model writes the checks before an agent starts, you keep the ones that are right, and the work is tried once more when one fails. After that, one click hands it to a better model. An agent can say that a check is wrong, and you decide.
 - Know when two agents change the same files: whether both fit, whether the tests still pass with both together, and which lines only one of them can have. If your own folder changed meanwhile in other lines, both changes can be kept.
 - Read what an agent says without its raw edits, which are in their own review.
 - Approve what an agent proposed, and the work keeps the folders that you allowed or left out. When it could not be done, the command says why.
@@ -49,7 +49,7 @@
 
 ### Project memory and context
 
-- See what does not match in an answer: its sums, the totals of its tables, the text it quotes, and the files and lines it names are checked on your computer, at zero tokens.
+- See what does not match in an answer: its sums, the totals of its tables, the text it quotes, and the files and lines it names are checked on your computer, at zero tokens. If you want, its links are visited too, to tell you which ones lead nowhere.
 - Bring a conversation of Codex or Claude Code into a project and go on with any model, from the menu of the project or with `chorastra bring`.
 - Get answers about what changes, such as prices, versions or who holds a post: every model, the local ones included on Windows, looks it up on the web when it needs to, without being told, and links what it used. Agents can too.
 - Ask from an Android phone and get the answer there in a notice, also with the app closed, and reply from the notice. It works with as many computers as you use, talks to each one directly and encrypted, and nothing listens until you connect it.

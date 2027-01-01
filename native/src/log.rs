@@ -10,11 +10,13 @@ use super::{
     About, Again, Asked, Cost, Heard, Round, STARTING, Tab, Window, again, asked_to, composer, costs, decided, is_decided, readers, ready,
 };
 use crate::acts::{self, Opinion, Question, When};
-use crate::data::{Answer, Later, Plan, Shown, State, Turn, Voice};
+use crate::agent::deal::Mark;
+use crate::data::{Answer, Deal, Later, Plan, Shown, State, Turn, Voice};
 use crate::deals::{self, Accepted};
 use crate::groups::{self, Pick};
 use crate::icons::{self, Icon};
 use crate::look::{self, Sky};
+use crate::menus::Menus;
 use crate::reviews::Decision;
 use crate::{planning, programs, project, prose, score, seals, voice};
 
@@ -705,6 +707,27 @@ impl Window {
         }
     }
 
+    /// Somebody better can correct what failed, unless another turn already did.
+    fn hand_over(&mut self, ui: &mut Ui, turn: &Turn, deal: &Deal, shown: &Shown) {
+        let has_failed = deal.checks.iter().any(|check| check.mark == Some(Mark::Broken));
+        // One that went on with that copy and could not finish leaves things as they were.
+        let goes_on = |other: &Turn| other.goes_on.as_deref() == Some(turn.id.as_str()) && (other.is_working() || other.deal.is_some());
+        let is_last = turn.fate.is_none() && !shown.turns.iter().any(goes_on);
+        let Some(done) = turn.answers.last().filter(|_| has_failed && is_last && turn.sent.data != "work") else { return };
+        let all = deals::better((&done.provider, &done.model), &shown.voices);
+        if all.is_empty() {
+            return;
+        }
+        let texts = self.texts;
+        if let Some(by) = deals::hand_over(ui, Menus { sky: self.sky, texts }, &all) {
+            let who = score::name_of(&by.to);
+            let [title, preview] = ["deal_better_title", "deal_better_preview"].map(|key| texts.with(key, &[("who", &who)]));
+            self.cost =
+                Some(Cost { place: shown.open.clone().unwrap_or_default(), asked: Asked::Again(turn.id.clone(), by), title, preview });
+        }
+        ui.add_space(4.0);
+    }
+
     /// The button of what is most likely to be wanted.
     fn main_button(&self, ui: &mut Ui, key: &str) -> Response {
         let label = RichText::new(self.texts.get(key)).font(look::strong(15.0)).color(self.sky.on_accent);
@@ -736,6 +759,7 @@ impl Window {
         if let Some(deal) = turn.deal.as_ref().filter(|deal| is_done && deal.checks.iter().all(|check| check.mark.is_some())) {
             deals::ended(ui, &sky, texts, &turn.id, deal);
             ui.add_space(4.0);
+            self.hand_over(ui, turn, deal, shown);
         }
         if turn.fate.is_none() && is_done && !self.reviews.contains_key(&turn.id) {
             self.read_changes(&turn.id);

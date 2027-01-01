@@ -6,12 +6,14 @@ use serde_json::{Map, Value};
 
 use super::given::Given;
 use super::said;
+use super::setup::save_links;
 use crate::config::language;
 use crate::disk;
 use crate::json::{is_set, pretty};
 use crate::messages::Texts;
 use crate::outcome::{Answer, OrUnexpected, Stop};
 use crate::plans;
+use crate::seal::LINKS;
 use crate::session::Session;
 use crate::term::{Theme, Tone};
 use crate::text::is_space;
@@ -44,6 +46,20 @@ pub fn settings(words: &[&str], home: &Path, plain: bool) -> Answer<String> {
             save(&path, settings).or_unexpected()?;
             let texts = Texts::of(&value);
             Ok(saved(&theme, texts, &texts.with("cli_settings_language_saved", &[("language", &value)])))
+        }
+        ("links" | "enlaces", None) => {
+            let is_on = session.settings.get(LINKS) == Some(&Value::Bool(true));
+            let value = texts.get(if is_on { "cli_settings_enabled" } else { "cli_settings_disabled" });
+            Ok(one(&theme, texts, ("links", COLUMN, value)))
+        }
+        ("links" | "enlaces", Some(raw)) => {
+            let is_on = match raw.trim_matches(is_space).to_lowercase().as_str() {
+                "on" => true,
+                "off" => false,
+                _ => return Err(Stop::refuse(texts, "cli_settings_err_links", &[("value", raw)])),
+            };
+            save_links(home, is_on).or_unexpected()?;
+            Ok(saved(&theme, texts, texts.get(if is_on { "cli_settings_links_on" } else { "cli_settings_links_off" })))
         }
         ("auxiliary" | "auxiliar", Some(raw)) => {
             let trimmed = raw.trim_matches(is_space);
@@ -86,6 +102,7 @@ fn overview(session: &Session, home: &Path, theme: &Theme) -> Option<String> {
         ("auxiliary", (auxiliary, tone)),
         ("paid", switch("allow_commercial")),
         ("auto_paid", switch("auto_commercial")),
+        ("links", switch(LINKS)),
         ("local", (locals.to_string(), Tone::Cream)),
         ("config", (path.to_string_lossy().into_owned(), Tone::Muted)),
     ] {
