@@ -906,6 +906,35 @@ fn follow(home: &Path, mut turns: Vec<Turn>, steps: &mut Steps) -> Vec<Turn> {
     turns
 }
 
+impl Voice {
+    /// The name of one of its models for a person: `claude-opus-5-5` is Opus 5.5. A short name of Claude is the newest of its family.
+    pub fn name_of_model(&self, texts: &Texts, model: &str) -> String {
+        let apart = |model: &str| {
+            let (family, number) = model.strip_prefix("claude-")?.split_once('-')?;
+            let is_number = number.chars().all(|letter| letter.is_ascii_digit() || letter == '-');
+            is_number.then(|| (family[..1].to_uppercase() + &family[1..], number.replace('-', ".")))
+        };
+        if let Some((family, number)) = apart(model) {
+            return format!("{family} {number}");
+        }
+        let newest = self.models.iter().filter(|_| is_short(model)).find(|one| one.starts_with(&format!("claude-{model}-")));
+        match newest.and_then(|newest| apart(newest)) {
+            Some((name, number)) => texts.with("newest_model", &[("name", &name), ("number", &number)]),
+            None => model.to_owned(),
+        }
+    }
+
+    /// The models to choose from. A short name is only there while it is the chosen one, because its newest version already is.
+    pub fn offers<'a>(&'a self, chosen: &'a str) -> impl Iterator<Item = &'a String> {
+        self.models.iter().filter(move |model| !is_short(model) || *model == chosen)
+    }
+}
+
+/// Whether a model is a short name of Claude.
+fn is_short(model: &str) -> bool {
+    ["opus", "sonnet", "haiku"].contains(&model)
+}
+
 /// Who can answer: the clients that are installed and the local models.
 fn voices_of(around: &Around) -> Vec<Voice> {
     let Ok(state) = api::read(around, "/api/state", &|_| None) else { return Vec::new() };
@@ -1293,6 +1322,19 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn a_model_says_its_version() {
+        let texts = Texts::of("en");
+        let models = ["claude-opus-5-6", "claude-opus-5-5", "opus"].map(str::to_owned).to_vec();
+        let voice = Voice { models, ..Voice::default() };
+        for (model, name) in [("claude-opus-5-5", "Opus 5.5"), ("opus", "Opus 5.6 or newer"), ("sonnet", "sonnet"), ("gpt-sol", "gpt-sol")]
+        {
+            assert_eq!(voice.name_of_model(texts, model), name);
+        }
+        assert_eq!(voice.offers("").count(), 2);
+        assert_eq!(voice.offers("opus").last().unwrap(), "opus");
+    }
 
     fn turn(id: &str, kind: &str, objective: &str, at: f64, status: &str, about: Value) -> Value {
         let attempts = json!([{"id": format!("A-{id}"), "provider": "mine", "status": status, "duration_s": 1.0, "output": "said"}]);

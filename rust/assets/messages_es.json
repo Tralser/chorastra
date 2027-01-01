@@ -3418,5 +3418,8 @@
   "voices_remove": "Quitarlas",
   "long_message": "Mi mensaje completo está en el archivo adjunto message.md. Léelo hasta el final y haz lo que pide.",
   "long_message_kept": "Tu mensaje largo, en todo el chat",
-  "long_message_done": "Tu mensaje era muy largo, así que ahora va como archivo adjunto."
+  "long_message_done": "Tu mensaje era muy largo, así que ahora va como archivo adjunto.",
+  "models_of": "Modelos de {name}",
+  "who_back": "Elegir quién responde",
+  "newest_model": "{name} {number} o más nuevo"
 }

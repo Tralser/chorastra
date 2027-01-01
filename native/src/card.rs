@@ -146,6 +146,11 @@ fn whole_id(ui: &Ui, label: &str) -> Id {
     ui.id().with(("strip", label))
 }
 
+/// Whether the menu of who answers shows the models of one of them.
+fn exact() -> Id {
+    Id::new("exact-models")
+}
+
 /// What is said of somebody in the menu.
 struct Row<'a> {
     voice: Option<&'a Voice>,
@@ -307,13 +312,20 @@ impl Composer<'_> {
         let mode = draft.mode();
         let (who, about) = self.whoever(draft);
         let id = Id::new("who-answers");
+        if !ui.memory(|memory| memory.is_popup_open(id)) {
+            ui.data_mut(|data| data.remove::<bool>(exact()));
+        }
         menus.rise(ui, id, label(texts.get("with"), &who, sky.ink), &about, |ui, room| self.menu(ui, draft, room));
         if mode == "audit" {
             let is_ready = |voice: &&Voice| voice.trouble.is_none() && !(voice.is_paid && draft.terms.is_work());
             let voices: Vec<&Voice> = self.shown.voices.iter().filter(is_ready).collect();
             let (name, color) = match &draft.terms.auditor {
                 Some((name, model)) if model.is_empty() => (name_of(name), sky.ink),
-                Some((name, model)) => (format!("{} {model}", name_of(name)), sky.ink),
+                Some((name, model)) => {
+                    let known = self.shown.voices.iter().find(|voice| voice.name == *name);
+                    let model = known.map_or_else(|| model.clone(), |voice| voice.name_of_model(texts, model));
+                    (format!("{} {model}", name_of(name)), sky.ink)
+                }
                 None => (texts.get("choose_who").to_owned(), sky.star),
             };
             let label = label(texts.get("auditor"), &name, color);
@@ -366,7 +378,7 @@ impl Composer<'_> {
         let texts = self.texts;
         if !draft.to.is_empty() {
             let names: Vec<String> = draft.to.iter().map(|name| name_of(name)).collect();
-            let model = if draft.model.is_empty() { String::new() } else { format!(" {}", draft.model) };
+            let model = if draft.model.is_empty() { String::new() } else { format!(" {}", self.name_of_model(draft, &draft.model)) };
             return (names.join(if draft.is_plan { " → " } else { ", " }) + &model, String::new());
         }
         if draft.is_council {
@@ -412,6 +424,10 @@ impl Composer<'_> {
             ui.add_space(6.0);
         };
         let room = room.clamp(180.0, 660.0);
+        if ui.data(|data| data.get_temp(exact())).unwrap_or(false) && draft.models(&self.shown.voices).len() > 1 {
+            ScrollArea::vertical().id_salt("exact").max_height(room).show(ui, |ui| self.models(ui, draft));
+            return;
+        }
         ScrollArea::vertical().id_salt("who").max_height(room).min_scrolled_height(room).show(ui, |ui| {
             let mode = draft.mode();
             let is_agent = mode == "agente";
@@ -469,7 +485,7 @@ impl Composer<'_> {
                                 ("agy", "") => texts.get("via_antigravity").to_owned(),
                                 ("agy-claude", "") => texts.get("claude_via_antigravity").to_owned(),
                                 (_, "") => texts.get("client_default_model").to_owned(),
-                                (_, model) => texts.with("model_by_rule", &[("model", model)]),
+                                (_, model) => texts.with("model_by_rule", &[("model", &voice.name_of_model(texts, model))]),
                             };
                             let (name, is_chosen) = (name_of(&voice.name), place.is_some());
                             let place = place.filter(|_| draft.is_plan && draft.to.len() > 1);
@@ -529,28 +545,63 @@ impl Composer<'_> {
         ui.add_space(3.0);
     }
 
-    /// Which of its models, when somebody has several.
-    fn exact(&self, ui: &mut Ui, draft: &mut Draft) {
-        let models = draft.models(&self.shown.voices);
-        if models.len() < 2 {
+    /// What the one who answers uses when nobody chooses.
+    fn usual_model(&self, draft: &Draft) -> String {
+        let usual = self.voice(draft).map_or("", |voice| &voice.model);
+        match usual {
+            "" => self.texts.get("client_model_option").to_owned(),
+            usual => self.texts.with("default_model_option", &[("model", &self.name_of_model(draft, usual))]),
+        }
+    }
+
+    /// The one who answers.
+    fn voice(&self, draft: &Draft) -> Option<&Voice> {
+        self.shown.voices.iter().find(|voice| draft.to.contains(&voice.name))
+    }
+
+    fn name_of_model(&self, draft: &Draft, model: &str) -> String {
+        self.voice(draft).map_or_else(|| model.to_owned(), |voice| voice.name_of_model(self.texts, model))
+    }
+
+    /// Which of its models, when somebody has several. They take the place of the menu: another one over it would close both.
+    fn exact(&self, ui: &mut Ui, draft: &Draft) {
+        if draft.models(&self.shown.voices).len() < 2 {
             return;
         }
+        let now = if draft.model.is_empty() { self.usual_model(draft) } else { self.name_of_model(draft, &draft.model) };
         let menus = Menus { sky: *self.sky, texts: self.texts };
-        let usual = self.shown.voices.iter().find(|voice| draft.to.contains(&voice.name)).map_or("", |voice| &voice.model);
-        let usual = match usual {
-            "" => self.texts.get("client_model_option").to_owned(),
-            usual => self.texts.with("default_model_option", &[("model", usual)]),
-        };
-        let now = if draft.model.is_empty() { usual.clone() } else { draft.model.clone() };
-        let chosen = self.named(ui, "model_pref_model", |ui| {
-            let menu = ui.menu_button(now, |ui| {
-                menus.wear(ui);
-                let is_usual = menus.choice(ui, &usual, "", draft.model.is_empty()).then(String::new);
-                let other = models.iter().find(|model| menus.choice(ui, model, "", draft.model == **model)).cloned();
-                is_usual.or(other)
-            });
-            menu.inner.flatten()
+        let label = LayoutJob::simple_singleline(now, look::text(14.0), self.sky.ink);
+        let button = self.named(ui, "model_pref_model", |ui| menus.opener(ui, label));
+        if button.clicked() {
+            ui.data_mut(|data| data.insert_temp(exact(), true));
+        }
+    }
+
+    /// The models of the one who answers.
+    fn models(&self, ui: &mut Ui, draft: &mut Draft) {
+        let (texts, name) = (self.texts, draft.to.first().map(|name| name_of(name)).unwrap_or_default());
+        ui.add_space(4.0);
+        if icons::ghost(ui, self.sky, Some(Icon::Back), texts.get("who_back"), false).clicked() {
+            ui.data_mut(|data| data.remove::<bool>(exact()));
+        }
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.add_space(8.0);
+            let title = texts.with("models_of", &[("name", &name)]);
+            ui.label(RichText::new(title).font(look::strong(13.5)).color(self.sky.muted));
         });
+        ui.add_space(3.0);
+        let usual = self.usual_model(draft);
+        let offered = self.voice(draft).into_iter().flat_map(|voice| voice.offers(&draft.model));
+        let all = std::iter::once("").chain(offered.map(String::as_str));
+        let mut chosen = None;
+        for model in all {
+            let name = if model.is_empty() { usual.clone() } else { self.name_of_model(draft, model) };
+            let row = Row { voice: None, name: &name, about: "", place: None, is_chosen: draft.model == model, is_many: false };
+            if self.row(ui, &row) {
+                chosen = Some(model.to_owned());
+            }
+        }
         if let Some(model) = chosen {
             draft.model = model;
             self.leave(ui);

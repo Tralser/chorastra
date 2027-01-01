@@ -22,6 +22,11 @@ const WEEK: f64 = 7.0 * 24.0 * HOUR;
 const SPARE: f64 = 25.0;
 pub const DATA_CLASSES: [&str; 4] = ["public", "synthetic", "personal", "work"];
 
+/// The models that Claude Code offers with a plan, and its short names, which are always the newest of each family. Fable is not
+/// here because a plan may charge it apart.
+const CLAUDE: [&str; 8] =
+    ["claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5", "claude-opus-5-5", "claude-sonnet-5-5", "sonnet", "opus", "haiku"];
+
 #[derive(Clone)]
 pub struct Provider {
     pub name: String,
@@ -71,7 +76,7 @@ pub fn providers_checked(session: &Session, home: &Path) -> Answer<Vec<Provider>
         Provider { models: codex::models(), ..Provider::paid("codex", "codex", true, None, &[]) },
         Provider::paid("agy", "agy", false, Some("Gemini Models"), &["gemini-4-carbon", "gemini-4-hydrogen", "gemini-4-neon"]),
         Provider::paid("agy-claude", "agy", false, Some("Claude and GPT models"), &["claude-opus-5-5", "claude-sonnet-5-5"]),
-        Provider::paid("claude", "claude", true, None, &["sonnet", "opus", "haiku"]),
+        Provider::paid("claude", "claude", true, None, &CLAUDE),
     ];
     let excluded = crate::config::owner_rules_checked(home, "excluded_local_models")?;
     for model in crate::config::local_models_of(&session.settings) {

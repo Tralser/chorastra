@@ -3418,5 +3418,8 @@
   "voices_remove": "Remove them",
   "long_message": "My whole message is in the attached file message.md. Read it to the end and do what it asks.",
   "long_message_kept": "Your long message, in the whole chat",
-  "long_message_done": "Your message was very long, so it now goes as an attached file."
+  "long_message_done": "Your message was very long, so it now goes as an attached file.",
+  "models_of": "Models of {name}",
+  "who_back": "Choose who answers",
+  "newest_model": "{name} {number} or newer"
 }

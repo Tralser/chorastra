@@ -87,6 +87,11 @@ impl Menus {
         popup_above_or_below_widget(ui, id, &place, AboveOrBelow::Above, PopupCloseBehavior::CloseOnClickOutside, |ui| show(ui, room));
     }
 
+    /// The button alone, for who shows its choices in another way.
+    pub fn opener(self, ui: &mut Ui, label: LayoutJob) -> Response {
+        self.open(ui, label, "", true, |ui, button| ui.add(button), Response::clone)
+    }
+
     fn open<R>(
         self,
         ui: &mut Ui,
@@ -148,7 +153,7 @@ impl Menus {
                 let models = ui.menu_button(&name, |ui| {
                     self.wear(ui);
                     let usual = self.item(ui, self.texts.get("council_default_model"), &self.price(voice)).then(String::new);
-                    let others = voice.models.iter().find(|model| self.item(ui, model, "")).cloned();
+                    let others = voice.offers("").find(|model| self.item(ui, &voice.name_of_model(self.texts, model), "")).cloned();
                     usual.or(others)
                 });
                 chosen = models.inner.flatten().map(|model| (voice.name.clone(), model)).or(chosen);
