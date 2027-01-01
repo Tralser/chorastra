@@ -637,28 +637,38 @@ impl Window {
         });
     }
 
-    /// What the models want to be remembered from this turn.
+    /// What the models want to be remembered from this turn: a line that is opened to decide.
     fn proposals(&mut self, ui: &mut Ui, turn: &Turn) {
         if turn.proposals.is_empty() {
             return;
         }
         let (sky, texts) = (self.sky, self.texts);
-        ui.add_space(6.0);
-        let memo = Frame::none().inner_margin(Margin { left: 12.0, ..Margin::ZERO }).show(ui, |ui| {
-            ui.label(RichText::new(texts.get("memo_proposes")).font(look::text(13.5)).color(sky.muted));
+        let waiting: Vec<i64> = turn.proposals.iter().filter(|note| note.is_kept.is_none()).map(|note| note.id).collect();
+        let (key, count) = if waiting.is_empty() { ("memo_settled", turn.proposals.len()) } else { ("memo_waiting", waiting.len()) };
+        let title = RichText::new(texts.count(key, count as i64)).font(look::text(13.5)).color(sky.muted);
+        let mut decided: Option<(Vec<i64>, bool)> = None;
+        ui.add_space(4.0);
+        egui::CollapsingHeader::new(title).id_salt((&turn.id, "notes")).show(ui, |ui| {
             for note in &turn.proposals {
-                if let Some(is_kept) = note.is_kept {
-                    let fate = texts.get(if is_kept { "remembered" } else { "discarded_masc" });
-                    let said = RichText::new(format!("{} ({fate})", note.text)).font(look::text(14.0)).color(sky.muted);
-                    ui.add(Label::new(said).wrap().selectable(true));
-                } else if let Some(is_kept) = project::proposal(ui, &sky, texts, &project::kind_of(texts, &note.kind), &note.text) {
-                    let id = note.id;
-                    self.act(About::Other, move |home| acts::remember(home, id, is_kept));
+                if let Some(is_kept) = project::short_proposal(ui, &sky, texts, note) {
+                    decided = Some((vec![note.id], is_kept));
                 }
             }
+            if waiting.len() > 1 {
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    for (key, is_kept) in [("remember_all", true), ("discard_all", false)] {
+                        let button = Button::new(RichText::new(texts.get(key)).font(look::text(14.0)));
+                        if ui.add(button).on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                            decided = Some((waiting.clone(), is_kept));
+                        }
+                    }
+                });
+            }
         });
-        let place = memo.response.rect;
-        ui.painter().vline(place.left() + 1.0, place.y_range(), Stroke::new(2.0_f32, sky.line(0.2)));
+        if let Some((notes, is_kept)) = decided {
+            self.act(About::Other, move |home| acts::remember_all(home, &notes, is_kept));
+        }
     }
 
     fn plan(&mut self, ui: &mut Ui, turn: &Turn, plan: &Plan, shown: &Shown, locals: &[String]) {

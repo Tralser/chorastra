@@ -432,7 +432,7 @@ selected model when a model picker is available, and a duel remembers its two or
 Audit remembers the solver and reviewer with their selected models, and Plan remembers the ordered
 orchestration chain. Council and Plan use each provider's configured model for that mode.
 
-Use **Forget** beside a remembered choice to clear it. If a remembered model is offline, low on quota, or
+Choose **Auto** to clear a remembered choice; the web page also has **Forget** beside it. If a remembered model is offline, low on quota, or
 blocked by the current settings, the composer explains why and offers an eligible choice when one is available.
 **Use once** prepares the alternative for the next request and preserves the saved choice.
 

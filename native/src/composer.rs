@@ -801,10 +801,15 @@ impl Composer<'_> {
 
     /// Open some choices above a button, each one with its hint, and give the one that is pressed.
     fn choose(&self, ui: &mut Ui, name: &str, button: &Response, choices: &[(&str, &str)], now: Option<usize>) -> Option<usize> {
-        let id = Id::new(name);
         if button.clicked() {
-            ui.memory_mut(|memory| memory.toggle_popup(id));
+            ui.memory_mut(|memory| memory.toggle_popup(Id::new(name)));
         }
+        self.choices(ui, name, button, choices, now)
+    }
+
+    /// The same when something else opens them.
+    fn choices(&self, ui: &mut Ui, name: &str, button: &Response, choices: &[(&str, &str)], now: Option<usize>) -> Option<usize> {
+        let id = Id::new(name);
         let mut chosen = None;
         popup_above_or_below_widget(ui, id, button, AboveOrBelow::Above, PopupCloseBehavior::CloseOnClick, |ui| {
             ui.set_min_width(if choices.iter().any(|(_, hint)| !hint.is_empty()) { 340.0 } else { 200.0 });

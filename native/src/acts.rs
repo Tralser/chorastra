@@ -711,6 +711,11 @@ pub fn file(home: &Path, project: &str, session: &str, mut change: Value) -> Ans
     Ok(Reply::Done)
 }
 
+/// The same for several. What was decided before one that fails stays decided.
+pub fn remember_all(home: &Path, notes: &[i64], is_kept: bool) -> Answer {
+    notes.iter().try_fold(Reply::Done, |_, note| remember(home, *note, is_kept))
+}
+
 /// Decide about something that a model wants to be remembered.
 pub fn remember(home: &Path, note: i64, is_kept: bool) -> Answer {
     notes(home, json!({"id": note, "action": if is_kept { "accept" } else { "reject" }}))

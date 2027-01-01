@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use eframe::egui::text::{LayoutJob, TextFormat};
 use eframe::egui::{
-    Button, CollapsingHeader, CursorIcon, Frame, Id, Label, Margin, OpenUrl, Rect, RichText, Rounding, ScrollArea, Sense, Stroke, Ui,
-    WidgetInfo, WidgetType, vec2,
+    Align, Button, CollapsingHeader, CursorIcon, Frame, Id, Label, Layout, Margin, OpenUrl, Rect, RichText, Rounding, ScrollArea, Sense,
+    Stroke, TextWrapMode, Ui, UiBuilder, WidgetInfo, WidgetType, vec2,
 };
 
 use crate::browser::is_web;
@@ -324,14 +324,17 @@ fn paper(ui: &mut Ui, sky: &Sky, texts: &Texts, id: &str, code: &str) {
     let job = LayoutJob::single_section(code.to_owned(), TextFormat::simple(look::code(13.5), sky.ink));
     let place = sheet(ui, sky, id, job);
     // The button stays quiet in its corner until somebody looks for it.
-    let corner = Rect::from_min_size(place.right_top() + vec2(-74.0, 6.0), vec2(66.0, 22.0));
+    let corner = Rect::from_min_max(place.left_top() + vec2(0.0, 6.0), place.right_bottom() + vec2(-8.0, 0.0));
     let mark = Id::new((id, "copied"));
     let is_near = ui.rect_contains_pointer(place);
     let now = ui.input(|input| input.time);
     let is_copied = ui.data(|data| data.get_temp::<f64>(mark)).is_some_and(|at| now - at < 1.5);
     let label = RichText::new(texts.get(if is_copied { "copied_code" } else { "copy_code" })).font(look::text(12.5));
     let color = if is_near || is_copied { sky.muted } else { sky.faint };
-    let copy = ui.put(corner, Button::new(label.color(color)).fill(sky.well).stroke(Stroke::NONE));
+    // It is over the code and takes no place, or what follows would begin under it.
+    let mut over = ui.new_child(UiBuilder::new().max_rect(corner).layout(Layout::right_to_left(Align::Min)));
+    let copy = Button::new(label.color(color)).fill(sky.well).stroke(Stroke::NONE).wrap_mode(TextWrapMode::Extend);
+    let copy = over.add(copy);
     if copy.on_hover_cursor(CursorIcon::PointingHand).clicked() {
         ui.output_mut(|output| output.copied_text = code.to_owned());
         ui.data_mut(|data| data.insert_temp(mark, now));
@@ -591,6 +594,22 @@ mod tests {
         );
         for said in ["[a](file:///C:/x)", "[a](javascript:x)", "`https://a.org`", "xhttps://a.org", "[a] (https:)", "[](https://)"] {
             assert_eq!(of(said).1, [], "{said}");
+        }
+    }
+
+    #[test]
+    fn what_follows_a_code_begins_under_it() {
+        let ctx = eframe::egui::Context::default();
+        look::letters(&ctx);
+        let code = "one\n".repeat(20);
+        for _ in 0..2 {
+            let _ = ctx.run(Default::default(), |ctx| {
+                eframe::egui::CentralPanel::default().show(ctx, |ui| {
+                    let top = ui.cursor().top();
+                    paper(ui, &look::SKIES[0], Texts::of("es"), "code", &code);
+                    assert!(ui.cursor().top() > top + 20.0 * 13.5, "{} {top}", ui.cursor().top());
+                });
+            });
         }
     }
 

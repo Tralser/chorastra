@@ -784,7 +784,6 @@
   "skill_removed": "Habilidad «{name}» quitada.",
   "skill_saved": "Habilidad «{name}» guardada.",
   "skills_about": "Formas de trabajar escritas una sola vez. Cada una se envía solo con los mensajes que la nombran, así que las demás no cuestan nada. Las tuyas pueden sustituir a las de Chorastra: ponles el mismo nombre.",
-  "skills_choose": "Di cómo hay que hacerlo con una habilidad. Solo se envía la que eliges.",
   "skills_heading": "Habilidades",
   "start_about_hint": "Para qué es, en una frase (opcional)",
   "start_about_missing": "Qué es: (dilo en una frase).",
@@ -3421,5 +3420,13 @@
   "long_message_done": "Tu mensaje era muy largo, así que ahora va como archivo adjunto.",
   "models_of": "Modelos de {name}",
   "who_back": "Elegir quién responde",
-  "newest_model": "{name} {number} o más nuevo"
+  "newest_model": "{name} {number} o más nuevo",
+  "memo_waiting_one": "{count} nota para recordar en el proyecto",
+  "memo_waiting_other": "{count} notas para recordar en el proyecto",
+  "memo_settled_one": "{count} nota, ya decidida",
+  "memo_settled_other": "{count} notas, ya decididas",
+  "remember_all": "Recordar todas",
+  "discard_all": "Descartar todas",
+  "add_to_message": "Añadir al mensaje",
+  "ways_council": "Varios modelos responden a la vez la misma pregunta"
 }

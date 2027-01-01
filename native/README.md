@@ -13,8 +13,8 @@ cargo run --release
 
 An empty chat offers six ways to begin: a question, several opinions, an answer that somebody else checks, a plan, an agent
 that changes files in a copy, or several agents that compete. Enter sends, and Shift+Enter starts a new line. Below the
-message are the ways to work: Chat, Council, Audit, Plan and Agent. Beside them, a menu holds everyone who can answer, with a
-moon for what is left of each quota: choose one or leave it to Auto. With one chosen, pick also its model, and with a paid one
+message, a menu holds the ways to work, Chat, Council, Audit, Plan and Agent, each with when it is worth it. Beside it,
+another holds everyone who can answer, with a moon for what is left of each quota: choose one or leave it to Auto. With one chosen, pick also its model, and with a paid one
 how much it thinks. A question goes on by itself, also when the window closes. New chat, or Alt+N, starts one in the open
 project. What you were writing is still there the next time you open the window.
 

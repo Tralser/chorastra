@@ -784,7 +784,6 @@
   "skill_removed": "Removed the skill “{name}”.",
   "skill_saved": "Saved the skill “{name}”.",
   "skills_about": "Ways of working written once. One is sent only with the messages that name it, so the others cost nothing. Yours can replace the ones of Chorastra: give them the same name.",
-  "skills_choose": "Say how it has to be done with a skill. Only the one you choose is sent.",
   "skills_heading": "Skills",
   "start_about_hint": "What it is for, in a sentence (optional)",
   "start_about_missing": "What it is: (say it in a sentence).",
@@ -3421,5 +3420,13 @@
   "long_message_done": "Your message was very long, so it now goes as an attached file.",
   "models_of": "Models of {name}",
   "who_back": "Choose who answers",
-  "newest_model": "{name} {number} or newer"
+  "newest_model": "{name} {number} or newer",
+  "memo_waiting_one": "{count} note to remember in the project",
+  "memo_waiting_other": "{count} notes to remember in the project",
+  "memo_settled_one": "{count} note, already decided",
+  "memo_settled_other": "{count} notes, already decided",
+  "remember_all": "Remember all",
+  "discard_all": "Discard all",
+  "add_to_message": "Add to the message",
+  "ways_council": "Several models answer the same question at once"
 }

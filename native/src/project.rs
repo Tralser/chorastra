@@ -1,9 +1,10 @@
 //! The page of a project: where it is, who does what in it, what it remembers, and the chats that were put away. Every change is
 //! kept at once.
 
+use eframe::egui::text::LayoutJob;
 use eframe::egui::{
-    Align, Button, CursorIcon, Frame, Key, Label, Layout, Margin, RichText, Rounding, ScrollArea, Sense, Stroke, TextEdit, Ui, WidgetInfo,
-    WidgetType, vec2,
+    Align, Button, CursorIcon, Frame, Key, Label, Layout, Margin, RichText, Rounding, ScrollArea, Sense, Stroke, TextEdit, TextFormat, Ui,
+    WidgetInfo, WidgetType, vec2,
 };
 use serde_json::json;
 use std::sync::Arc;
@@ -11,7 +12,7 @@ use std::sync::Arc;
 use crate::acts::Change;
 use crate::composer::{about, capital, chip, strip};
 use crate::connections::Connection;
-use crate::data::{Away, Chat, Shown, Template, Voice};
+use crate::data::{Away, Chat, Proposal, Shown, Template, Voice};
 use crate::elsewhere::{self, Elsewhere};
 use crate::home::{self, Home};
 use crate::look::{self, Sky};
@@ -952,6 +953,42 @@ fn described(ui: &mut Ui, sky: &Sky, text: &str, about: &str) {
         ui.add(Label::new(RichText::new(text).font(look::text(15.0))).wrap().selectable(true));
         ui.label(RichText::new(about).font(look::text(13.0)).color(sky.muted));
     });
+}
+
+/// The same in the chat, where it takes as little as it can: the text, and what to do with it beside.
+pub fn short_proposal(ui: &mut Ui, sky: &Sky, texts: &Texts, note: &Proposal) -> Option<bool> {
+    const BUTTONS: f32 = 170.0;
+    let mut decided = None;
+    let kind = match note.is_kept {
+        None => kind_of(texts, &note.kind),
+        Some(is_kept) => texts.get(if is_kept { "remembered" } else { "discarded_masc" }).to_owned(),
+    };
+    let row = ui.horizontal_top(|ui| {
+        let room = ui.available_width();
+        ui.allocate_ui(vec2(room - BUTTONS, 0.0), |ui| {
+            let mut said = LayoutJob::default();
+            let color = if note.is_kept.is_none() { sky.ink } else { sky.muted };
+            said.append(&note.text, 0.0, TextFormat::simple(look::text(14.0), color));
+            said.append(&kind, 8.0, TextFormat::simple(look::text(12.5), sky.muted));
+            ui.add(Label::new(said).wrap().selectable(true));
+        });
+        if note.is_kept.is_some() {
+            return;
+        }
+        ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+            for (key, is_kept) in [("discard", false), ("remember", true)] {
+                let color = if is_kept { sky.star } else { sky.muted };
+                let button = ui.add(Button::new(RichText::new(texts.get(key)).font(look::text(14.0)).color(color)).frame(false));
+                button.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, format!("{}: {}", texts.get(key), note.text)));
+                if button.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                    decided = Some(is_kept);
+                }
+            }
+        });
+    });
+    let place = row.response.rect;
+    ui.painter().hline(ui.max_rect().x_range(), place.bottom() + 2.0, Stroke::new(1.0_f32, sky.line(0.12)));
+    decided
 }
 
 /// Something that a model wants to be remembered, and whether the user has just accepted it.

@@ -2107,9 +2107,11 @@ mod tests {
         };
         let click =
             |at, pressed| Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
-        let at = pos2(700.0, 710.0);
-        frame(vec![]);
-        frame(vec![]);
+        // The card takes its place once its height is known.
+        for _ in 0..4 {
+            frame(vec![]);
+        }
+        let at = ctx.read_response(composer::field()).unwrap().rect.center();
         frame(vec![Event::PointerMoved(at)]);
         frame(vec![click(at, true)]);
         frame(vec![click(at, false)]);

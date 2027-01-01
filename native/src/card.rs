@@ -8,9 +8,8 @@ use eframe::egui::{
     Rect, Response, RichText, Rounding, ScrollArea, Sense, Stroke, TextEdit, TextFormat, Ui, UiBuilder, WidgetInfo, WidgetType,
     popup_above_or_below_widget, pos2, vec2,
 };
-use serde_json::Value;
 
-use super::{Act, BUDGETS, Composer, DATA, Draft, EFFORTS, POOLS, field, next_agent, to_end};
+use super::{Act, BUDGETS, Composer, DATA, Draft, EFFORTS, POOLS, capital, field, next_agent, to_end};
 use crate::acts::SCOPES;
 use crate::ahead;
 use crate::connections::Connection;
@@ -23,13 +22,13 @@ use crate::score::name_of;
 use crate::settings::size;
 use crate::system;
 
-/// The ways of working, as the program calls them, with their name, when each one is worth it, and what it does.
-const MODES: [(&str, &str, &str, &str); 5] = [
-    ("chat", "chat", "mode_guide_chat", "hint_chat"),
-    ("council", "model_pref_council", "model_pref_council_hint", "model_pref_council_hint"),
-    ("audit", "audit", "audit_preview", "audit_preview"),
-    ("plan", "plan", "mode_guide_plan", "hint_plan"),
-    ("agente", "agent", "mode_guide_agent", "hint_agent"),
+/// The ways of working, as the program calls them, with their name and when each one is worth it.
+const MODES: [(&str, &str, &str); 5] = [
+    ("chat", "chat", "mode_guide_chat"),
+    ("council", "model_pref_council", "ways_council"),
+    ("audit", "audit", "audit_preview"),
+    ("plan", "plan", "mode_guide_plan"),
+    ("agente", "agent", "mode_guide_agent"),
 ];
 
 /// The official clients, in the order of the moons.
@@ -171,7 +170,7 @@ impl Composer<'_> {
         let is_writing = ui.memory(|memory| memory.has_focus(field()));
         let edge = if is_writing { sky.accent } else { sky.line(0.32) };
         let card = Frame::none().fill(sky.surface).stroke(Stroke::new(1.0_f32, edge)).rounding(Rounding::same(20.0));
-        let card = card.inner_margin(Margin { left: 18.0, right: 14.0, top: 13.0, bottom: 12.0 }).show(ui, |ui| {
+        let card = card.inner_margin(Margin { left: 18.0, right: 12.0, top: 10.0, bottom: 8.0 }).show(ui, |ui| {
             ui.set_width(ui.available_width());
             let next = self.inside(ui, draft, is_writing);
             act = act.take().or(next);
@@ -179,7 +178,7 @@ impl Composer<'_> {
         if ui.input(|input| !input.raw.hovered_files.is_empty()) {
             ui.painter().rect_stroke(card.response.rect, Rounding::same(20.0), Stroke::new(2.0_f32, sky.star));
         }
-        if self.cost.is_none() && draft.filling.is_none() {
+        if self.cost.is_none() && draft.filling.is_none() && self.has_hint(draft) {
             let id = Id::new("hint-width");
             let width = ui.data(|data| data.get_temp::<f32>(id)).unwrap_or_default();
             let hint = ui.horizontal(|ui| {
@@ -228,7 +227,6 @@ impl Composer<'_> {
             return self.fill(ui, draft);
         }
         self.extras(ui, draft);
-        ui.add_space(4.0);
         let room = ui.available_width();
         let left = ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
@@ -250,7 +248,7 @@ impl Composer<'_> {
         if tools.response.rect.height() < 50.0 {
             ui.data_mut(|data| data.insert_temp(id, width));
         }
-        self.remembered(ui, draft);
+        self.unused(ui, draft);
         next.or(act)
     }
 
@@ -269,7 +267,7 @@ impl Composer<'_> {
                 .hint_text(hint)
                 .font(look::text(17.0))
                 .frame(false)
-                .desired_rows(2)
+                .desired_rows(1)
                 .desired_width(f32::INFINITY)
                 .margin(Margin::symmetric(0.0, 2.0))
                 .return_key(KeyboardShortcut::new(Modifiers::SHIFT, Key::Enter));
@@ -294,21 +292,17 @@ impl Composer<'_> {
     /// The way of working, who answers, and where.
     fn ways(&self, ui: &mut Ui, draft: &mut Draft) -> Option<Act> {
         let (sky, texts) = (self.sky, self.texts);
-        let now = MODES.iter().position(|(mode, ..)| *mode == draft.mode()).unwrap_or_default();
-        let names = MODES.map(|(_, name, about, _)| (texts.get(name), texts.get(about)));
-        if let Some(at) = strip(ui, sky, (15.0, 13.0), &names, now)
-            && at != now
-        {
-            self.set_mode(ui, draft, MODES[at].0);
-        }
         let menus = Menus { sky: *sky, texts };
         let style = |font_id, color| TextFormat { font_id, color, valign: Align::Center, ..TextFormat::default() };
         let label = |before: &str, name: &str, color| {
             let mut job = LayoutJob::default();
             job.append(before, 0.0, style(look::text(15.0), sky.muted));
-            job.append(name, 6.0, style(look::strong(15.0), color));
+            job.append(name, if before.is_empty() { 0.0 } else { 6.0 }, style(look::strong(15.0), color));
             job
         };
+        let mode = draft.mode();
+        let name = MODES.iter().find(|(one, ..)| *one == mode).map_or("", |(_, name, _)| texts.get(name));
+        menus.rise(ui, Id::new("ways"), label("", name, sky.ink), texts.get("which_mode"), |ui, _| self.modes(ui, draft));
         let mode = draft.mode();
         let (who, about) = self.whoever(draft);
         let id = Id::new("who-answers");
@@ -333,6 +327,21 @@ impl Composer<'_> {
             draft.terms.auditor = auditor.or(draft.terms.auditor.take());
         }
         if mode != "agente" && draft.folder.is_none() { None } else { self.place(ui, draft, menus, label) }
+    }
+
+    /// The ways of working, each one with when it is worth it.
+    fn modes(&self, ui: &mut Ui, draft: &mut Draft) {
+        ui.set_width(440.0);
+        ui.spacing_mut().item_spacing.y = 0.0;
+        for (mode, name, about) in MODES {
+            let (name, about, is_chosen) = (self.texts.get(name), &capital(self.texts.get(about)), draft.mode() == mode);
+            if self.row(ui, &Row { voice: None, name, about, place: None, is_chosen, is_many: false }) {
+                if !is_chosen {
+                    self.set_mode(ui, draft, mode);
+                }
+                self.leave(ui);
+            }
+        }
     }
 
     /// The folder where the agents work.
@@ -745,27 +754,44 @@ impl Composer<'_> {
                 act = Some(Act::Context);
             }
         }
-        let chars = self.ahead.size().filter(|size| *size > 0.0).map(|size| crate::score::thousands(texts, size));
-        let context = chars.map_or(texts.get("context").to_owned(), |size| texts.with("context_badge", &[("chars", &size)]));
-        if self.small(ui, size, &context, sky.muted).on_hover_text(texts.get("context_preview")).clicked() {
-            act = Some(Act::Context);
-        }
-        if self.small(ui, size, texts.get("checks_attach_btn"), sky.muted).clicked() {
-            act = Some(Act::Failures);
-        }
-        self.skills(ui, draft, size);
         self.programs(ui, draft, size);
-        act = self.templates(ui, draft, size).or(act);
-        if matches!(draft.mode(), "chat" | "council" | "audit") && system::HAS_DIALOGS {
-            let clip = icons::button(ui, sky, Icon::Clip, texts.get("attach_files"));
-            if clip.on_hover_text(texts.get("attachment_formats")).clicked() {
-                act = Some(Act::Choose(system::Wanted::Files));
-            }
-        }
+        act = self.more(ui, draft).or(act);
         if ear::HAS_EARS && self.microphone(ui) {
             act = Some(Act::Listen);
         }
         (act, right - ui.min_rect().left())
+    }
+
+    /// What else can go with the message, behind one sign.
+    fn more(&self, ui: &mut Ui, draft: &mut Draft) -> Option<Act> {
+        let texts = self.texts;
+        let button = icons::button(ui, self.sky, Icon::Plus, texts.get("add_to_message"));
+        // Two of them open their own choices in the place of these, so they are drawn before.
+        self.skills(ui, draft, &button);
+        let act = self.templates(ui, draft, &button);
+        let size = self.ahead.size().filter(|size| *size > 0.0).map(|size| crate::score::thousands(texts, size));
+        let context = size.map_or(texts.get("context").to_owned(), |size| texts.with("context_badge", &[("chars", &size)]));
+        let has_files = matches!(draft.mode(), "chat" | "council" | "audit") && system::HAS_DIALOGS;
+        let all = [
+            ("files", texts.get("attach_files"), has_files),
+            ("failures", texts.get("checks_attach_btn"), true),
+            ("skills", texts.get("skills_heading"), !self.shown.skills.is_empty()),
+            ("templates", texts.get("template_heading"), !self.shown.templates.is_empty()),
+            ("context", &context, true),
+        ];
+        let all: Vec<_> = all.into_iter().filter(|(.., is_there)| *is_there).collect();
+        let names: Vec<(&str, &str)> = all.iter().map(|(_, name, _)| (*name, "")).collect();
+        match self.choose(ui, "more", &button, &names, None).map(|at| all[at].0) {
+            Some("files") => Some(Act::Choose(system::Wanted::Files)),
+            Some("failures") => Some(Act::Failures),
+            Some("context") => Some(Act::Context),
+            Some(own) => {
+                ui.memory_mut(|memory| memory.open_popup(Id::new(own)));
+                ui.ctx().request_repaint();
+                act
+            }
+            None => act,
+        }
     }
 
     /// How much of what dictating needs is already here.
@@ -836,14 +862,10 @@ impl Composer<'_> {
     }
 
     /// The ways of working that the message can ask for. The chosen one is named in it.
-    fn skills(&self, ui: &mut Ui, draft: &mut Draft, size: f32) {
-        let (sky, texts, id) = (self.sky, self.texts, Id::new("skills"));
-        let button = self.small(ui, size, texts.get("skills_heading"), sky.muted).on_hover_text(texts.get("skills_choose"));
-        if button.clicked() {
-            ui.memory_mut(|memory| memory.toggle_popup(id));
-        }
+    fn skills(&self, ui: &mut Ui, draft: &mut Draft, button: &Response) {
+        let (sky, id) = (self.sky, Id::new("skills"));
         let mut chosen = None;
-        popup_above_or_below_widget(ui, id, &button, AboveOrBelow::Above, PopupCloseBehavior::CloseOnClick, |ui| {
+        popup_above_or_below_widget(ui, id, button, AboveOrBelow::Above, PopupCloseBehavior::CloseOnClick, |ui| {
             ui.set_width(360.0);
             ui.spacing_mut().item_spacing.y = 2.0;
             ui.spacing_mut().button_padding = vec2(8.0, 4.0);
@@ -918,16 +940,10 @@ impl Composer<'_> {
     }
 
     /// The templates of the project. One without fields is written at once.
-    fn templates(&self, ui: &mut Ui, draft: &mut Draft, size: f32) -> Option<Act> {
+    fn templates(&self, ui: &mut Ui, draft: &mut Draft, button: &Response) -> Option<Act> {
         let known = &self.shown.templates;
-        // Without any, they are made in the page of the project.
-        if known.is_empty() {
-            return None;
-        }
-        let button =
-            self.small(ui, size, self.texts.get("template_heading"), self.sky.muted).on_hover_text(self.texts.get("template_choose"));
         let choices: Vec<(&str, &str)> = known.iter().map(|one| (one.name.as_str(), "")).collect();
-        let one = &known[self.choose(ui, "templates", &button, &choices, None)?];
+        let one = &known[self.choices(ui, "templates", button, &choices, None)?];
         draft.start_filling(ui.ctx(), one).then(|| Act::Fill(one.name.clone(), Vec::new()))
     }
 
@@ -1002,33 +1018,13 @@ impl Composer<'_> {
         }
     }
 
-    /// Whoever was chosen the last time for this way of working, and to forget them.
-    fn remembered(&self, ui: &mut Ui, draft: &mut Draft) {
-        let texts = self.texts;
-        let known = self.shown.remembered.get(draft.mode()).filter(|choice| !choice.is_null());
-        let Some(known) = known.filter(|_| draft.editing.is_none()) else { return };
-        let names = known["providers"].as_array().into_iter().flatten().chain(known.get("auditor"));
-        let names: Vec<String> = names.filter_map(Value::as_str).filter(|name| !name.is_empty()).map(name_of).collect();
-        if names.is_empty() {
-            return;
-        }
-        let is_forgotten = ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = 14.0;
-            ui.spacing_mut().button_padding = vec2(0.0, 2.0);
-            let say = |ui: &mut Ui, said: String, color| ui.label(RichText::new(said).font(look::text(14.0)).color(color));
-            say(ui, texts.with("model_pref_remembered", &[("models", &names.join(", "))]), self.sky.muted);
-            if let Some((names, why)) = &draft.unused {
-                let names: Vec<String> = names.iter().map(|name| name_of(name)).collect();
-                let fields = [("models", names.join(", ")), ("reason", texts.get(why).to_owned())];
-                let fields = fields.each_ref().map(|(name, value)| (*name, value.as_str()));
-                say(ui, texts.with("model_unused", &fields), self.sky.star);
-            }
-            self.quiet(ui, texts.get("model_pref_forget"), self.sky.muted).clicked()
-        });
-        if is_forgotten.inner {
-            draft.to.clear();
-            draft.model.clear();
-        }
+    /// Why whoever was chosen the last time for this way of working does not answer now.
+    fn unused(&self, ui: &mut Ui, draft: &Draft) {
+        let Some((names, why)) = draft.unused.as_ref().filter(|_| draft.editing.is_none()) else { return };
+        let names: Vec<String> = names.iter().map(|name| name_of(name)).collect();
+        let fields = [("models", names.join(", ")), ("reason", self.texts.get(why).to_owned())];
+        let said = self.texts.with("model_unused", &fields.each_ref().map(|(name, value)| (*name, value.as_str())));
+        ui.add(Label::new(RichText::new(said).font(look::text(14.0)).color(self.sky.star)).wrap());
     }
 
     /// One line below the card: what this way of working does, or what is worth knowing before the message goes.
@@ -1081,11 +1077,6 @@ impl Composer<'_> {
             if let Some(at) = self.choose(ui, "scope", &scope, &choices, Some(now)) {
                 draft.terms.scope = at;
             }
-            let guide = suggest(ui, texts.get("which_mode"));
-            let choices = MODES.map(|(_, name, about, _)| (texts.get(name), texts.get(about)));
-            if let Some(at) = self.choose(ui, "guide", &guide, &choices, MODES.iter().position(|(one, ..)| *one == mode)) {
-                self.set_mode(ui, draft, MODES[at].0);
-            }
             return say(ui, texts.get(key), sky.faint);
         }
         if mode == "audit" {
@@ -1098,9 +1089,14 @@ impl Composer<'_> {
             };
             return say(ui, &said, sky.faint);
         }
-        let about = MODES.iter().find(|(one, ..)| *one == mode).map_or("", |(.., about)| texts.get(about));
-        let is_work = draft.terms.is_work();
-        say(ui, &if is_work { format!("{about}{}", texts.get("work_data_local_only")) } else { about.to_owned() }, sky.faint);
+        say(ui, texts.get("work_data_local_only"), sky.faint);
+    }
+
+    /// Whether there is something to say there. What a way of working does is told where it is chosen.
+    fn has_hint(&self, draft: &Draft) -> bool {
+        let is_long = || draft.mode() != "plan" && !draft.text.trim().is_empty() && self.ahead.too_long(self.texts).is_some();
+        let is_work = || draft.mode() == "chat" && looks_like_work(&draft.text);
+        draft.editing.is_some() || matches!(draft.mode(), "agente" | "audit") || draft.terms.is_work() || is_long() || is_work()
     }
 }
 

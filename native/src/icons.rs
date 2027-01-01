@@ -15,7 +15,6 @@ pub enum Icon {
     Gear,
     Panel,
     Folder,
-    Clip,
     Microphone,
     Clock,
     Close,
@@ -61,15 +60,6 @@ pub fn draw(painter: &Painter, icon: Icon, center: Pos2, size: f32, color: Color
         Icon::Folder => {
             let around = [(3.0, 6.0), (10.0, 6.0), (12.0, 8.0), (21.0, 8.0), (21.0, 19.0), (3.0, 19.0)].map(|(x, y)| at(x, y));
             painter.add(Shape::closed_line(around.to_vec(), stroke));
-        }
-        Icon::Clip => {
-            line(&[(20.0, 11.5), (12.0, 19.5)]);
-            curve([(12.0, 19.5), (7.5, 23.0), (1.5, 17.5), (5.5, 13.0)]);
-            line(&[(5.5, 13.0), (13.6, 5.0)]);
-            curve([(13.6, 5.0), (16.8, 2.2), (20.9, 6.4), (17.9, 9.3)]);
-            line(&[(17.9, 9.3), (10.1, 17.1)]);
-            curve([(10.1, 17.1), (8.4, 18.4), (6.6, 16.4), (7.9, 14.9)]);
-            line(&[(7.9, 14.9), (14.9, 7.9)]);
         }
         Icon::Microphone => {
             painter.rect_stroke(Rect::from_min_max(at(9.0, 3.0), at(15.0, 14.0)), Rounding::same(3.0 * scale), stroke);
